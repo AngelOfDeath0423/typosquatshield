@@ -1,823 +1,308 @@
+"""TyposquatShield dashboard: read-only risk advisory client."""
+import math
 import os
+import re
 from pathlib import Path
 
 import httpx
 import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
+
+LOGO = Path(__file__).parent / 'assets' / 'logo.png'
+API = os.getenv('TPS_API_URL')
+if not API:
+    try:
+        API = st.secrets.get('TPS_API_URL')
+    except (StreamlitSecretNotFoundError, FileNotFoundError):
+        pass
+API = (API or 'http://127.0.0.1:8000').rstrip('/')
+RISK = {'Low Risk': 'success', 'Caution': 'warning', 'High Risk': 'error', 'Not Applicable': 'info', 'Not Assessed': 'info'}
+STATUS = {'experimental_ml_completed': 'ML-assisted assessment', 'exact_reference_match_ml_not_applicable': 'Curated reference assessment', 'similarity_only': 'Name and availability assessment', 'standard_library': 'Python standard library'}
+STATIC = {'complete': 'Completed', 'partial': 'Partially completed', 'failed': 'Unsuccessful', 'not_scanned': 'Not scanned'}
+FEATURES = {'static_network_imports': 'Network-related imports', 'static_process_imports': 'Process-related imports', 'static_file_imports': 'File-related imports', 'static_network_calls': 'Network-related calls', 'static_process_calls': 'Process-related calls', 'static_file_calls': 'File-related calls', 'static_decode_calls': 'Decoding operations', 'static_long_encoded_strings': 'Long encoded strings', 'static_parse_errors': 'Python parsing errors'}
+NAME = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?')
+
+st.set_page_config(page_title='TyposquatShield | Package Assessment', page_icon=str(LOGO) if LOGO.is_file() else '🛡️', layout='wide')
+st.markdown('''<style>
+.block-container {max-width:1100px;padding-top:2.5rem;padding-bottom:3rem;}
+h1,h2,h3 {letter-spacing:-.025em;}
+[data-testid="stMetric"] {background:#191b23;border:1px solid #30323d;border-radius:12px;padding:16px;}
+[data-testid="stMetricValue"] {font-size:1.55rem;overflow-wrap:anywhere;}
+[data-testid="stForm"] {background:#191b23;border:1px solid #30323d;border-radius:14px;padding:20px;}
+</style>''', unsafe_allow_html=True)
 
 
-# --------------------------------------------------
-# Configuration
-# --------------------------------------------------
-
-LOGO_PATH = Path(__file__).parent / "assets" / "logo.png"
-API_BASE_URL = os.getenv("TPS_API_URL")
-
-if not API_BASE_URL:
-    API_BASE_URL = st.secrets.get(
-        "TPS_API_URL",
-        "http://127.0.0.1:8000",
-    )
-
-API_BASE_URL = API_BASE_URL.rstrip("/")
-
-API_URL = f"{API_BASE_URL}/assess"
-
-st.set_page_config(
-    page_title="TyposquatShield | Package Assessment",
-    page_icon=str(LOGO_PATH) if LOGO_PATH.is_file() else ":shield:",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
+def obj(v):
+    return v if isinstance(v, dict) else {}
 
 
-# --------------------------------------------------
-# Visual styling
-# --------------------------------------------------
-
-st.markdown(
-    """
-    <style>
-    :root {
-        --accent: #b69ae8;
-        --muted: #9ca3af;
-    }
-
-    .block-container {
-        max-width: 1120px;
-        padding-top: 2.2rem;
-        padding-bottom: 4rem;
-    }
-
-    [data-testid="stAppViewContainer"] {
-        background: #101116;
-    }
-
-    h1, h2, h3 {
-        letter-spacing: -0.035em;
-    }
-
-    h1 {
-        font-weight: 700;
-    }
-
-    h2 {
-        font-size: 1.4rem;
-        font-weight: 650;
-    }
-
-    [data-testid="stForm"] {
-        background: #191b23;
-        border: 1px solid #30323d;
-        border-radius: 14px;
-        padding: 1.2rem 1.4rem;
-    }
-
-    div.stButton > button[kind="primary"],
-    div.stFormSubmitButton > button[kind="primary"] {
-        background: #9475d3;
-        color: #ffffff;
-        border: none;
-        border-radius: 8px;
-        font-weight: 600;
-        min-height: 44px;
-    }
-
-    div.stButton > button[kind="primary"]:hover,
-    div.stFormSubmitButton > button[kind="primary"]:hover {
-        background: #a58be0;
-        color: #ffffff;
-    }
-
-    [data-testid="stMetric"] {
-        background: #1a1c24;
-        border: 1px solid #30323d;
-        border-radius: 12px;
-        padding: 1rem 1.15rem;
-    }
-
-    [data-testid="stMetricLabel"] {
-        color: #a6a8b4;
-    }
-
-    [data-testid="stMetricValue"] {
-        font-size: 1.55rem;
-        font-weight: 650;
-        overflow-wrap: anywhere;
-    }
-
-    [data-testid="stExpander"] {
-        background: #191b23;
-        border: 1px solid #30323d;
-        border-radius: 10px;
-    }
-
-    hr {
-        border-color: #2b2d37;
-    }
-
-    .eyebrow {
-        color: #b69ae8;
-        font-size: 0.76rem;
-        font-weight: 700;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        margin-bottom: 0.35rem;
-    }
-
-    .muted-copy {
-        color: #a6a8b4;
-        font-size: 0.92rem;
-        line-height: 1.65;
-    }
-
-    .footer-note {
-        color: #9093a0;
-        font-size: 0.82rem;
-        line-height: 1.7;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+def seq(v):
+    return v if isinstance(v, list) else []
 
 
-# --------------------------------------------------
-# Helpers
-# --------------------------------------------------
-
-def readable_status(value):
-    if not value:
-        return "Unavailable"
-
-    return str(value).replace("_", " ").capitalize()
+def plain(v):
+    return ''.join(c if c.isprintable() else ' ' for c in str(v)) if v is not None else 'Unavailable'
 
 
-def show_reasons(reasons):
-    if not reasons:
-        st.info("No explanation is available.")
+def number(v):
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0:
+        return v
+    return None
+
+
+def canonical(v):
+    return re.sub(r'[-_.]+', '-', v).lower()
+
+
+def validate(r, name=None, force_pypi=False):
+    if not isinstance(r, dict):
+        raise ValueError('Expected assessment object')
+    p, risk, context = r.get('package'), r.get('risk_level'), r.get('assessment_context')
+    if not isinstance(p, str) or not p.strip() or (name and canonical(p) != canonical(name)):
+        raise ValueError('Invalid package identity')
+    if not isinstance(risk, str) or risk not in RISK:
+        raise ValueError('Invalid advisory')
+    if context not in ('pypi', 'stdlib', None) or (force_pypi and context == 'stdlib'):
+        raise ValueError('Invalid context')
+    if context == 'stdlib' and risk != 'Not Applicable' or context == 'pypi' and risk == 'Not Applicable':
+        raise ValueError('Inconsistent advisory')
+    if r.get('advisory_policy_version') == '0.4.0':
+        availability = r.get('metadata_status')
+        if availability == 'not_found' and risk != 'Not Assessed':
+            raise ValueError('Inconsistent unavailable package advisory')
+        if availability == 'available' and risk == 'Not Assessed':
+            raise ValueError('Inconsistent available package advisory')
+    for key in ('metadata', 'ml_prediction', 'static_analysis', 'typosquatting', 'reputation', 'standard_library'):
+        if r.get(key) is not None and not isinstance(r[key], dict):
+            raise ValueError('Invalid assessment field')
+    return r
+
+
+def request(method, path, **kwargs):
+    with httpx.Client(timeout=120.0 if method == 'POST' else 15.0) as client:
+        response = client.request(method, API + path, **kwargs)
+        response.raise_for_status()
+        return response.json()
+
+
+def error_message(exc):
+    if isinstance(exc, httpx.TimeoutException):
+        return 'The service took too long to respond. Please try again.'
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f'The service returned HTTP {exc.response.status_code}. Please check your request or try again.'
+    if isinstance(exc, (httpx.RequestError, httpx.InvalidURL)):
+        return 'The assessment service is unavailable. Please try again later.'
+    return 'The service returned an invalid response.'
+
+
+def reasons(r):
+    items = seq(r.get('advisory_reasons')) or seq(r.get('reasons'))
+    if not items:
+        st.info('No explanation was returned.')
+    for i, item in enumerate(items, 1):
+        st.text(f'{i}. {plain(item)}')
+
+
+def show_ml(r):
+    ml = obj(r.get('ml_prediction'))
+    if not ml:
+        st.info('No ML prediction was produced for this assessment.')
         return
+    a, b, c = st.columns(3)
+    a.metric('Model', 'V4 Ensemble' if ml.get('model_version') == 'V4' else plain(ml.get('model_version')))
+    score = number(ml.get('openssf_association_score'))
+    b.metric('Association score', f'{score:.4f}' if score is not None and score <= 1 else 'Unavailable')
+    c.metric('Input features', plain(ml.get('input_feature_count')))
+    groups = {'openssf_exact_version_candidate': 'OpenSSF-associated candidate group', 'presumed_legitimate': 'Presumed legitimate candidate group'}
+    group = plain(ml.get('predicted_candidate_group'))
+    st.text('Candidate group: ' + groups.get(group, group))
+    st.caption('Association with provisional training labels, not a verified probability of malware. The final advisory also considers other evidence.')
+    with st.expander('Technical model information'):
+        st.json(ml, expanded=False)
 
-    for index, reason in enumerate(reasons, start=1):
-        st.markdown(f"**{index}.** {reason}")
+
+def show_static(r):
+    s = obj(r.get('static_analysis'))
+    status = plain(s.get('scan_status'))
+    if status == 'complete':
+        st.success('Source inspection completed.')
+    elif status == 'not_scanned':
+        st.info('No source inspection was performed.')
+    else:
+        st.warning('Source inspection is unavailable or incomplete. This does not establish safety.')
+    a, b = st.columns(2)
+    a.metric('Scan status', STATIC.get(status, status))
+    b.metric('Python files inspected', plain(s.get('processed_python_files')))
+    if s.get('artifact_filename'):
+        st.text('Inspected artifact: ' + plain(s['artifact_filename']))
+    features = obj(s.get('features'))
+    rows = [{'Indicator': label, 'Count': number(features[key])} for key, label in FEATURES.items() if key in features and number(features[key]) is not None]
+    if rows:
+        st.dataframe(rows, hide_index=True, width='stretch')
+    for item in seq(s.get('limitations')):
+        st.text('• ' + plain(item))
+    st.caption('Only the selected artifact is inspected. Indicators are not proof of maliciousness; package code is not executed by the scanner.')
 
 
-def show_suggestions(typo):
-    suggestions = typo.get("suggestions") or []
-
-    if not suggestions:
-        st.caption("No close package-name suggestions were reported.")
+def display(r):
+    st.divider()
+    st.subheader('Assessment result')
+    a, b, c = st.columns(3)
+    a.metric('Package', plain(r.get('package')))
+    availability = r.get('metadata_status')
+    labels = {'available': 'Available', 'not_found': 'Not Found', 'not_applicable': 'Not Applicable'}
+    b.metric('Package availability', labels.get(availability, 'Unknown'))
+    c.metric('Risk advisory', r['risk_level'])
+    if r.get('version') is not None:
+        st.text('Version: ' + plain(r['version']))
+    risk = r['risk_level']
+    messages = {'Low Risk': 'Low Risk — reassuring indicators, but safety is not guaranteed.', 'Caution': 'Caution — additional verification is recommended.', 'High Risk': 'High Risk — verify the package identity and evidence before installation.', 'Not Applicable': 'Not Applicable — standard-library recognition is not a package safety scan.', 'Not Assessed': 'Not Assessed — insufficient package evidence for risk classification.'}
+    getattr(st, RISK[risk])(messages[risk])
+    if availability == 'not_found':
+        st.warning('Package not found on PyPI. Verify the intended package name before installation.')
+        if risk != 'Not Assessed':
+            st.caption('This historical result retains its original advisory policy.')
+    status = plain(r.get('assessment_status'))
+    st.text('Assessment: ' + STATUS.get(status, status))
+    if r.get('advisory_policy_version'):
+        st.caption('Advisory policy: ' + plain(r['advisory_policy_version']))
+    if r.get('assessment_context') == 'stdlib':
+        st.subheader('Why installation is normally unnecessary')
+        reasons(r)
+        st.info('Choose PyPI distribution to assess a separately published package with this name.')
         return
-
-    rows = []
-
-    for item in suggestions:
+    if obj(r.get('standard_library')).get('is_standard_library'):
+        st.info('This result concerns the separately published PyPI distribution, not the Python standard-library module.')
+    rep = obj(r.get('reputation'))
+    age = number(rep.get('observed_package_age_days'))
+    count = number(rep.get('prior_release_count'))
+    if age is not None or count is not None:
+        a, b = st.columns(2)
+        a.metric('Observed release history', f'{age / 365.25:.1f} years' if age is not None else 'Unavailable')
+        b.metric('Observed prior releases', str(count) if count is not None else 'Unavailable')
+    st.subheader('Understanding your result')
+    reasons(r)
+    suggestions = []
+    pattern_details = []
+    for item in seq(obj(r.get('typosquatting')).get('suggestions')):
         if not isinstance(item, dict):
             continue
-
-        name = (
-            item.get("reference_package")
-            or item.get("package")
-            or item.get("name")
-            or "Unknown"
-        )
-
-        distance = item.get("edit_distance")
-        similarity = item.get("similarity")
-
-        if isinstance(similarity, (int, float)):
-            similarity_text = f"{similarity * 100:.1f}%"
-        else:
-            similarity_text = "Unavailable"
-
-        rows.append({
-            "Suggested package": name,
-            "Edit distance": distance,
-            "Name similarity": similarity_text,
-        })
-
-    if rows:
-        st.dataframe(
-            rows,
-            use_container_width=True,
-            hide_index=True,
-        )
-        st.caption(
-            "Name similarity is not evidence that a package "
-            "is malicious or trustworthy."
-        )
-
-
-def show_ml(result):
-    status = result.get("assessment_status")
-    prediction = result.get("ml_prediction")
-
-    st.markdown("#### Machine learning assessment")
-    st.caption(
-        "The experimental model identifies patterns associated "
-        "with the training labels. It does not verify malware."
-    )
-
-    st.write("**Assessment status:**", readable_status(status))
-
-    if prediction is None:
-        if status == "similarity_only":
-            st.info(
-                "This package was not found on PyPI. "
-                "The advisory is based on name similarity; "
-                "no ML prediction was produced."
-            )
-        elif status == "exact_reference_match_ml_not_applicable":
-            st.info(
-                "This package matches a curated reference name. "
-                "The experimental ML prediction was not applied."
-            )
-        else:
-            st.info(
-                "No ML prediction is available for this assessment."
-            )
-        return
-
-    if not isinstance(prediction, dict):
-        st.write("Model output:", str(prediction))
-        return
-
-    # Show only fields actually returned by the model.
-    for key, value in prediction.items():
-        label = key.replace("_", " ").capitalize()
-
-        if isinstance(value, (str, int, float, bool)):
-            st.write(f"**{label}:** {value}")
-        elif isinstance(value, dict):
-            with st.expander(label):
-                for subkey, subvalue in value.items():
-                    st.write(
-                        f"**{subkey.replace('_', ' ').capitalize()}:** "
-                        f"{subvalue}"
-                    )
-        elif isinstance(value, list):
-            with st.expander(label):
-                for entry in value:
-                    st.write("•", str(entry))
-
-
-def show_static(result):
-    static = result.get("static_analysis") or {}
-    status = static.get("scan_status", "not_scanned")
-
-    st.markdown("#### Static source inspection")
-
-    if status == "complete":
-        st.success("Archive inspection completed.")
-
-        a, b = st.columns(2)
-
-        with a:
-            st.metric(
-                "Python files inspected",
-                static.get("processed_python_files", 0),
-            )
-
-        with b:
-            st.metric(
-                "Scan status",
-                "Complete",
-            )
-
-        filename = static.get("artifact_filename")
-
-        if filename:
-            st.write("**Inspected archive:**", filename)
-
-        features = static.get("features")
-
-        if isinstance(features, dict) and features:
-            st.markdown("**Observed indicators**")
-
-            rows = []
-
-            for key, value in features.items():
-                if isinstance(value, (dict, list)):
-                    continue
-
-                rows.append({
-                    "Indicator": key.replace("_", " ").capitalize(),
-                    "Observed value": value,
-                })
-
-            if rows:
-                st.dataframe(
-                    rows,
-                    use_container_width=True,
-                    hide_index=True,
-                )
-
-            st.caption(
-                "Observed indicators are descriptive signals. "
-                "Their presence alone does not establish maliciousness."
-            )
-
-    elif status == "not_scanned":
-        if result.get("metadata_status") == "not_found":
-            st.info(
-                "Inspection unavailable: the requested package "
-                "was not found on PyPI, so there was no archive "
-                "to inspect."
-            )
-        else:
-            st.info(
-                "Static analysis was not requested for this assessment."
-            )
-    else:
-        st.warning(
-            f"Static inspection could not be completed "
-            f"({readable_status(status)}). "
-            "An incomplete scan does not indicate safety."
-        )
-
-    limitations = static.get("limitations") or []
-
-    if limitations:
-        with st.expander("Inspection scope and limitations"):
-            for item in limitations:
-                st.write("•", item)
-def display_standard_library_result(result):
-    package = result.get("package", "Unknown")
-    info = result.get("standard_library") or {}
-
-    st.divider()
-
-    st.markdown(
-        '<div class="eyebrow">Python standard library</div>',
-        unsafe_allow_html=True,
-    )
-
-    st.subheader(f"Results for {package}")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        st.metric("Module", package)
-
-    with col2:
-        st.metric("Installation", "Not required")
-
-    st.success(
-        f"**{package}** is included with Python "
-        f"{info.get('python_version', '')}. "
-        "You can normally import it without installing "
-        "a separate PyPI package."
-    )
-
-    st.markdown("### Why no installation is needed")
-
-    show_reasons(
-        result.get("advisory_reasons")
-        or result.get("reasons")
-        or []
-    )
-
-    st.info(
-        "A separate distribution with the same name may exist "
-        "on PyPI. If you specifically intend to install it, "
-        "choose **PyPI distribution** above and assess again."
-    )
-
-    st.caption(
-        "This result identifies a standard-library module. "
-        "It is not a malware or vulnerability scan."
-    )
-
-def display_assessment(result):
-    if result.get("assessment_context") == "stdlib":
-        display_standard_library_result(result)
-        return
-
-    package = result.get("package") or "Unknown"
-    version = result.get("version") or "Not available"
-    risk = result.get("risk_level") or "Unknown"
-
-    st.divider()
-
-    st.markdown(
-        '<div class="eyebrow">Assessment overview</div>',
-        unsafe_allow_html=True,
-    )
-
-    st.subheader(f"Results for {package}")
-
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-        st.metric("Package", package)
-
-    with col2:
-        st.metric("Version", version)
-
-    with col3:
-        st.metric("Risk advisory", risk)
-
-    stdlib_info = result.get("standard_library")
-
-    if (
-        result.get("assessment_context") == "pypi"
-        and isinstance(stdlib_info, dict)
-        and stdlib_info.get("is_standard_library")
-    ):
-        st.info(
-            f"**Python already includes a module named `{package}`.** "
-            "This assessment concerns the separately published "
-            "PyPI distribution, not the module supplied with Python. "
-            "You normally do not need to install this distribution "
-            "to import the standard-library module."
-        )
-
-    if risk == "High Risk":
-        st.error(
-            "**High Risk** — Review this package carefully "
-            "before attempting installation."
-        )
-    elif risk == "Caution":
-        st.warning(
-            "**Caution** — Additional verification is recommended."
-        )
-    elif risk == "Low Risk":
-        st.success(
-            "**Low Risk** — No high-risk advisory was assigned. "
-            "Package safety is not guaranteed."
-        )
-    else:
-        st.info(
-            "An advisory level could not be determined."
-        )
-
-    st.markdown("### Why this result?")
-
-    reasons = (
-        result.get("advisory_reasons")
-        or result.get("reasons")
-        or []
-    )
-
-    show_reasons(reasons)
-
-    typo = result.get("typosquatting") or {}
-    suggestions = typo.get("suggestions") or []
-
+        sim = number(item.get('similarity'))
+        pattern = item.get('pattern_type')
+        suggestions.append({'Suggested package': plain(item.get('reference_package')), 'Edit distance': plain(item.get('edit_distance')), 'Name similarity': f'{sim * 100:.1f}%' if sim is not None and sim <= 1 else 'Unavailable', 'Potential pattern': plain(pattern) if pattern else 'Not recorded'})
+        if isinstance(pattern, str) and pattern:
+            pattern_details.append((plain(item.get('reference_package')), plain(pattern), item.get('pattern_explanation')))
     if suggestions:
-        st.markdown("### Check the intended package name")
-        st.write(
-            "The following curated package names are similar "
-            "to the name you entered."
-        )
-        show_suggestions(typo)
-
-    st.divider()
-
-    st.markdown("### Detailed assessment")
-    st.caption(
-        "Explore the supporting information below. "
-        "You don't need these details to understand the main advisory."
-    )
-
-    with st.expander("Machine learning assessment"):
-        show_ml(result)
-
-    with st.expander("Static source inspection"):
-        show_static(result)
-
-    metadata = result.get("metadata")
-
-    if isinstance(metadata, dict):
-        with st.expander("Package information"):
-            fields = [
-                ("Package name", "package_name"),
-                ("Version", "version"),
-                ("Summary", "summary"),
-                ("Python requirement", "requires_python"),
-                ("License", "license"),
-                ("Release count", "release_count"),
-            ]
-
-            for label, key in fields:
-                value = metadata.get(key)
-
-                if value not in (None, "", [], {}):
-                    st.write(f"**{label}:** {value}")
-
-            st.caption(
-                "Information is retrieved from PyPI metadata "
-                "and may be incomplete or self-reported."
-            )
-
-    st.divider()
-
-    st.markdown(
-        '<div class="footer-note">'
-        'TyposquatShield provides pre-installation risk advisories, '
-        'not malware verification. Always review package identity, '
-        'source, and suitability before installation.'
-        '</div>',
-        unsafe_allow_html=True,
-    )
-
-
-# --------------------------------------------------
-# Header
-# --------------------------------------------------
-
-header_logo, header_title = st.columns(
-    [0.8, 9],
-    gap="small",
-    vertical_alignment="center",
-)
-
-with header_logo:
-    if LOGO_PATH.is_file():
-        st.image(str(LOGO_PATH), width=76)
-    else:
-        st.markdown("🛡️")
-
-with header_title:
-    st.title("TyposquatShield")
-    st.caption("PYTHON PACKAGE SECURITY")
-
-st.markdown(
-    '<div class="muted-copy">'
-    'Assess PyPI packages before installation. Identify possible '
-    'name impersonation, review reputation indicators, and '
-    'understand the reasons behind each advisory.'
-    '</div>',
-    unsafe_allow_html=True,
-)
-
-st.write("")
-
-
-# --------------------------------------------------
-# Assessment form
-# --------------------------------------------------
-
-st.markdown("### New assessment")
-st.caption(
-    "Enter the exact package name you plan to install."
-)
-
-with st.form("assessment_form"):
-    package_name = st.text_input(
-        "Package name",
-        placeholder="Try requests, numpy, or a suspected typo",
-        max_chars=214,
-    )
-
-    assessment_mode = st.radio(
-        "What would you like to check?",
-        options=[
-            "Automatic detection",
-            "PyPI distribution",
-        ],
-        index=0,
-        horizontal=True,
-        help=(
-            "Automatic detection recognises Python standard-library "
-            "modules first. PyPI distribution explicitly assesses "
-            "the separately published package."
-        ),
-    )
-
-
-    include_static = st.checkbox(
-        "Inspect package source files",
-        value=False,
-        help=(
-            "Optional: downloads a verified package archive "
-            "and inspects Python source without executing it. "
-            "This may take longer than a standard assessment."
-        ),
-    )
-
-    submitted = st.form_submit_button(
-        "Assess package",
-        type="primary",
-        use_container_width=True,
-    )
-
-
-# --------------------------------------------------
-# API communication
-# --------------------------------------------------
-
-if submitted:
-    name = package_name.strip()
-
-    # Clear previous results before a new assessment.
-    st.session_state.pop("assessment", None)
-
-    if not name:
-        st.warning("Enter a package name to continue.")
-    else:
-        with st.spinner("Checking package information..."):
-            try:
-                with httpx.Client(timeout=120.0) as client:
-                    response = client.post(
-                        API_URL,
-                        json={
-                            "package_name": name,
-                            "assessment_context": (
-                                "pypi"
-                                if assessment_mode == "PyPI distribution"
-                                else "auto"
-                            ),
-                            "include_static_analysis": include_static,
-                        },
-                    )
-
-                response.raise_for_status()
-
-                st.session_state["assessment"] = response.json()
-
-            except httpx.HTTPStatusError as exc:
-                try:
-                    detail = exc.response.json().get(
-                        "detail",
-                        "The assessment could not be completed.",
-                    )
-                except (ValueError, AttributeError):
-                    detail = "The assessment could not be completed."
-
-                st.error(f"Assessment failed: {detail}")
-
-            except httpx.TimeoutException:
-                st.error(
-                    "The assessment took too long. "
-                    "Please try again, or disable source inspection."
-                )
-
-            except httpx.RequestError:
-                st.error(
-                    "The assessment service is unavailable. "
-                    "Check that the backend is running and try again."
-                )
-
-            except ValueError:
-                st.error(
-                    "The assessment service returned an invalid response."
-                )
-
-
-# --------------------------------------------------
-# Results
-# --------------------------------------------------
-
-result = st.session_state.get("assessment")
-
-if isinstance(result, dict):
-    display_assessment(result)
-else:
-    st.divider()
-    st.caption(
-        "Enter a package name above to begin your assessment."
-    )
-
-
-# --------------------------------------------------
-# Previous assessments (read-only API access)
-# --------------------------------------------------
-
-st.divider()
-st.markdown("### Previous assessments")
-st.caption(
-    "Browse saved assessments without running another package check. "
-    "History may include development and automated-test records."
-)
-
-history_controls = st.columns([2, 1, 1])
-with history_controls[0]:
-    history_search = st.text_input(
-        "Search package name", key="history_search",
-        placeholder="Search saved packages",
-    )
-with history_controls[1]:
-    history_risk = st.selectbox(
-        "Risk advisory",
-        ["All levels", "Low Risk", "Caution", "High Risk", "Not Applicable"],
-        key="history_risk",
-    )
-with history_controls[2]:
-    history_limit = st.selectbox(
-        "Recent records", [25, 50, 100, 200], index=1,
-        key="history_limit",
-    )
-
-if st.button("Refresh history", key="refresh_history"):
-    st.session_state.pop("history_records", None)
-
-# Fetch only when first opening the page, changing the limit, or refreshing.
-if (
-    "history_records" not in st.session_state
-    or st.session_state.get("history_loaded_limit") != history_limit
-):
-    try:
-        with httpx.Client(timeout=15.0) as client:
-            response = client.get(
-                f"{API_BASE_URL}/assessments",
-                params={"limit": history_limit, "offset": 0},
-            )
-            response.raise_for_status()
-            payload = response.json()
-        records = payload.get("assessments", [])
-        if not isinstance(records, list):
-            raise ValueError("Invalid history response")
-        st.session_state["history_records"] = records
-        st.session_state["history_loaded_limit"] = history_limit
-    except (httpx.HTTPError, ValueError):
-        st.warning(
-            "Assessment history could not be loaded. "
-            "Check that the FastAPI backend is running."
-        )
-        st.session_state["history_records"] = []
-        st.session_state["history_loaded_limit"] = history_limit
-
-history_records = st.session_state.get("history_records", [])
-filtered_history = [
-    record for record in history_records
-    if history_search.casefold() in str(record.get("package_name") or "").casefold()
-    and (
-        history_risk == "All levels"
-        or record.get("risk_level") == history_risk
-    )
-]
-
-st.caption(
-    f"Showing {len(filtered_history)} matching records from the "
-    f"{len(history_records)} most recently retrieved assessments. "
-    "Search and filters apply to retrieved records only."
-)
-
-if not filtered_history:
-    st.info("No matching saved assessments in the retrieved history.")
-else:
-    for record in filtered_history:
-        record_id = record.get("id")
-        if not isinstance(record_id, int):
-            continue
-        package = record.get("package_name") or "Unknown"
-        version = record.get("package_version") or "—"
-        context = (
-            "Standard library"
-            if record.get("assessment_context") == "stdlib"
-            else "PyPI"
-        )
-        risk = record.get("risk_level") or "Unknown"
-        timestamp = str(record.get("created_at") or "Unknown time")
-        cols = st.columns([2, 1, 1.25, 1.6, 1])
-        with cols[0]:
-            st.markdown(f"**{package}**")
-            st.caption(f"Version: {version}")
-        with cols[1]:
-            st.write(context)
-        with cols[2]:
-            st.write(risk)
-        with cols[3]:
-            st.caption(timestamp)
-        with cols[4]:
-            is_expanded = (
-                st.session_state.get("expanded_history_id") == record_id
-            )
-            button_label = "Hide details" if is_expanded else "View details"
-
-            if st.button(button_label, key=f"view_saved_{record_id}"):
-                if is_expanded:
-                    st.session_state["expanded_history_id"] = None
-                else:
-                    st.session_state["expanded_history_id"] = record_id
-
-        if st.session_state.get("expanded_history_id") == record_id:
+        st.subheader('Potential typosquatting patterns' if pattern_details else 'Check the intended package name')
+        st.dataframe(suggestions, hide_index=True, width='stretch')
+        for reference, pattern, explanation in pattern_details:
             with st.container(border=True):
-                # Cache only the selected saved record in the user's session.
-                # No new assessment or database insert is performed.
-                cached = st.session_state.get("expanded_history_record")
-                if not isinstance(cached, dict) or cached.get("id") != record_id:
-                    try:
-                        with httpx.Client(timeout=15.0) as client:
-                            detail_response = client.get(
-                                f"{API_BASE_URL}/assessments/{record_id}"
-                            )
-                            detail_response.raise_for_status()
-                            cached = detail_response.json()
+                st.text(f'{pattern} — {reference}')
+                if isinstance(explanation, str) and explanation:
+                    st.text(plain(explanation))
+        st.caption('Similarity alone does not establish maliciousness or trustworthiness.')
+    st.subheader('Supporting evidence')
+    show_ml(r)
+    with st.expander('Static source inspection', expanded=obj(r.get('static_analysis')).get('scan_status') == 'complete'):
+        show_static(r)
+    with st.expander('Package information'):
+        m = obj(r.get('metadata'))
+        for label, key in [('Name','package_name'), ('Version','version'), ('Summary','summary'), ('Python requirement','requires_python'), ('License','license'), ('Release count','release_count')]:
+            if m.get(key) not in (None, '', [], {}):
+                st.text(label + ': ' + plain(m[key]))
+        st.caption('PyPI metadata may be incomplete or self-reported.')
+    st.caption('Advisory only. No guarantee of package safety or malware verification.')
 
-                        if not isinstance(cached.get("result"), dict):
-                            raise ValueError("Saved assessment has no result")
 
-                        st.session_state["expanded_history_record"] = cached
-                    except (httpx.HTTPError, ValueError, AttributeError):
-                        cached = None
-                        st.error("Could not retrieve the selected assessment.")
+def assessment_page():
+    st.header('Assess before you install')
+    st.caption('Review package identity, reputation and potential risk indicators.')
+    with st.form('assessment_form'):
+        name = st.text_input('Package name', placeholder='e.g. requests, humanize, reqeusts', max_chars=214)
+        mode = st.radio('Assessment context', ['Automatic detection', 'PyPI distribution'], horizontal=True)
+        scan = st.checkbox('Include static source inspection', help='Inspect Python source in a selected distribution archive without executing it. May take longer.')
+        submitted = st.form_submit_button('Assess package', type='primary', width='stretch')
+    if submitted:
+        st.session_state.pop('assessment', None)
+        name = name.strip()
+        if not NAME.fullmatch(name) or len(name) > 214:
+            st.warning('Enter a valid package name without a version or pip options.')
+        else:
+            try:
+                with st.spinner('Assessing package…'):
+                    r = request('POST', '/assess', json={'package_name': name, 'assessment_context': 'pypi' if mode == 'PyPI distribution' else 'auto', 'include_static_analysis': scan})
+                    st.session_state['assessment'] = validate(r, name, mode == 'PyPI distribution')
+                st.session_state.pop('history_records', None)
+            except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+                st.error(error_message(exc))
+    if 'assessment' in st.session_state:
+        display(st.session_state['assessment'])
+    else:
+        st.info('Enter a package name to begin. No package is installed by this dashboard.')
 
-                if isinstance(cached, dict) and isinstance(cached.get("result"), dict):
-                    st.caption(
-                        f"Saved assessment #{record_id} · "
-                        "Historical snapshot — no new scan performed"
-                    )
-                    display_assessment(cached["result"])
 
-        st.divider()
+def history_page():
+    st.header('Assessment history')
+    st.caption('Shared saved records may include development and automated tests. These are historical snapshots, not fresh assessments or private user histories.')
+    a, b, c = st.columns([2, 1, 1])
+    search = a.text_input('Search package name')
+    risk = b.selectbox('Risk advisory', ['All levels', *RISK])
+    limit = c.selectbox('Recent records', [25, 50, 100, 200], index=1)
+    refresh = st.button('Refresh history')
+    if refresh or 'history_records' not in st.session_state or st.session_state.get('history_limit') != limit:
+        try:
+            payload = request('GET', '/assessments', params={'limit': limit, 'offset': 0})
+            if not isinstance(payload, dict) or not isinstance(payload.get('assessments'), list):
+                raise ValueError('Invalid history')
+            st.session_state['history_records'] = [r for r in payload['assessments'] if isinstance(r, dict) and type(r.get('id')) is int and r['id'] > 0]
+            st.session_state['history_limit'] = limit
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+            st.session_state.pop('history_records', None)
+            st.error(error_message(exc))
+            return
+    records = st.session_state['history_records']
+    filtered = [r for r in records if search.casefold() in plain(r.get('package_name')).casefold() and (risk == 'All levels' or r.get('risk_level') == risk)]
+    st.caption(f'{len(filtered)} matching records from {len(records)} retrieved records. Filters apply only to this retrieved set.')
+    if not filtered:
+        st.info('No matching saved assessments.')
+        return
+    st.dataframe([{'ID': r['id'], 'Package': plain(r.get('package_name')), 'Version': plain(r.get('package_version')), 'Risk': plain(r.get('risk_level')), 'Context': plain(r.get('assessment_context')), 'Recorded at': plain(r.get('created_at'))} for r in filtered], hide_index=True, width='stretch')
+    lookup = {r['id']: r for r in filtered}
+    selected = st.selectbox('Select a saved assessment', list(lookup), format_func=lambda i: f"#{i} — {plain(lookup[i].get('package_name'))}", index=None)
+    if st.button('View saved details', disabled=selected is None):
+        st.session_state.pop('history_detail', None)
+        try:
+            detail = request('GET', f'/assessments/{selected}')
+            if not isinstance(detail, dict) or detail.get('id') != selected:
+                raise ValueError('Invalid saved record')
+            st.session_state['history_detail'] = (selected, validate(detail.get('result')))
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+            st.error(error_message(exc))
+    detail = st.session_state.get('history_detail')
+    if detail and detail[0] == selected:
+        st.caption(f'Saved assessment #{selected} — no new scan performed')
+        display(detail[1])
+
+
+a, b = st.columns([1, 9], vertical_alignment='center')
+if LOGO.is_file():
+    a.image(str(LOGO), width=76)
+else:
+    a.write('🛡️')
+b.title('TyposquatShield')
+b.caption('PYTHON PACKAGE SECURITY  /  PRE-INSTALLATION RISK ADVISORY')
+page = st.radio('Navigation', ['Package assessment', 'Assessment history', 'About'], horizontal=True, label_visibility='collapsed')
+st.divider()
+if page == 'Package assessment':
+    assessment_page()
+elif page == 'Assessment history':
+    history_page()
+else:
+    st.header('About TyposquatShield')
+    st.write('A cloud-based machine-learning-assisted system for pre-installation PyPI package risk assessment.')
+    st.write('The system combines package-name similarity, available metadata, observed release history, ML association and optional static source inspection to provide a risk advisory.')
+    st.info('Low Risk is not a guarantee of safety. Caution indicates a need for additional verification. High Risk indicates concerning evidence, not confirmed malware. Not Assessed means insufficient package evidence; it is not a risk level.')
+    st.write('Static inspection does not execute package code, inspect native binaries or independently assess transitive dependencies. ML labels are provisional and predictions are not verified malware probabilities.')
+    st.code('pip install typosquatshield\ntps requests --no-install', language='bash')
+st.divider()
+st.caption('TyposquatShield • Academic research project • Risk advisory, not malware verification')

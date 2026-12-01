@@ -1,0 +1,50 @@
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/opt/huggingface \
+    TOKENIZERS_PARALLELISM=false \
+    OMP_NUM_THREADS=2 \
+    MKL_NUM_THREADS=2
+
+# Required Linux runtime libraries
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install CPU-only PyTorch
+RUN python -m pip install \
+    --index-url https://download.pytorch.org/whl/cpu \
+    torch==2.15.0+cpu
+
+# Install backend dependencies
+COPY requirements-backend.txt .
+
+RUN python -m pip install -r requirements-backend.txt \
+    && python -m pip check
+
+# Cache the exact semantic encoder revision
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2', revision='1110a243fdf4706b3f48f1d95db1a4f5529b4d41', device='cpu')"
+
+# Backend and runtime modules
+COPY backend/ ./backend/
+COPY scripts/ ./scripts/
+
+# Required V3 feature schema
+COPY models/experimental/v3/typosquatshield_v3_metadata.json \
+     ./models/experimental/v3/typosquatshield_v3_metadata.json
+
+# Final V4 ensemble
+COPY models/experimental/v4/ ./models/experimental/v4/
+
+# Curated package reference list
+COPY data/legitimate/legitimate_pypi_pilot_100.csv \
+     ./data/legitimate/legitimate_pypi_pilot_100.csv
+
+EXPOSE 8000
+
+CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]

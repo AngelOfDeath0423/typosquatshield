@@ -41,17 +41,22 @@ def mock_assessment_dependencies(monkeypatch):
     )
 
     monkeypatch.setattr(
-        main,
-        "assess_with_ml",
-        lambda metadata, typo_result=None: {
-            "assessment_status":
-                "exact_reference_match_ml_not_applicable",
-            "ml_prediction": None,
-            "reputation": {
-                "prior_release_count": 10,
-            },
+    main,
+    "assess_with_ml",
+    lambda metadata, typo_result=None, references=None: {
+        "assessment_status":
+            "exact_reference_match_ml_not_applicable",
+        "risk_level": None,
+        "ml_prediction": None,
+        "feature_status": "not_applicable",
+        "missing_features": [],
+        "reputation": {
+            "prior_release_count": 10,
+            "observed_package_age_days": 1825,
         },
-    )
+        "limitations": [],
+    },
+)
 
 
 def test_optional_static_analysis(monkeypatch):

@@ -53,3 +53,31 @@ build/
 # Local development files
 installed_packages_snapshot.txt
 data/audit/stdlib_name_matches.csv
+
+# Local development backups
+*.bak
+backups/
+
+# Experimental research datasets
+data/ml_v2/
+data/ml_v3/
+data/ml_v4/
+
+# Local evaluation evidence
+reports/ml_v2/
+reports/ml_v3/
+reports/ml_v4/
+reports/final_system_evidence/
+
+# Temporary exported evidence
+/v4_*.zip
+/v040_*.zip
+/v4_*.txt
+/v040_*.txt
+/static_*_source.txt
+/static_integration_context.txt
+
+# Unused experimental model artifacts
+models/experimental/v2/
+models/experimental/v3/*
+!models/experimental/v3/typosquatshield_v3_metadata.json

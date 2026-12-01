@@ -32,3 +32,36 @@ tmp
 *service-account*.json
 *.pem
 *.key
+
+
+# V4 production build exclusions
+.venv-*
+**/__pycache__/
+**/*.pyc
+**/*.bak
+**/*.zip
+
+backups/
+malicious-packages/
+notebooks/
+reports/
+dist/
+build/
+
+scripts/ml_v2/
+scripts/ml_v3/
+scripts/ml_v4/
+
+# Temporary development evidence
+v4_*.txt
+v040_*.txt
+static_*_source.txt
+static_integration_context.txt
+
+# Unused model experiments
+models/experimental/v2/
+models/experimental/v3/*
+!models/experimental/v3/typosquatshield_v3_metadata.json
+
+# Exclude legacy model artifacts from V4 build
+models/*.joblib

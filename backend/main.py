@@ -3,12 +3,21 @@ from pathlib import Path
 from typing import Literal
 import logging
 
+logging.basicConfig(level=logging.INFO)
+
+import json
+
+from starlette.concurrency import run_in_threadpool
+
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.services.pypi_service import fetch_pypi_metadata
 from backend.services.ml_service import assess_with_ml
 from backend.services.advisory_service import generate_advisory
+from backend.services.static_advisory_service import (
+    integrate_static_advisory,
+)
 from backend.services.stdlib_service import (
     get_standard_library_info,
 )
@@ -38,7 +47,7 @@ logger = logging.getLogger(__name__)
 app = FastAPI(
     title="TyposquatShield API",
     description="Pre-installation PyPI package risk advisory system",
-    version="0.4.0",
+    version="0.5.0",
 )
 
 BASE = Path(__file__).resolve().parent.parent
@@ -83,17 +92,66 @@ def home():
 
 @app.get("/health")
 def health():
-    return {
-        "api_status": "healthy",
-        "model_file_available": (
-            BASE / "models/typosquatshield_baseline.joblib"
-        ).is_file(),
-        "model_metadata_available": (
-            BASE / "models/typosquatshield_model_metadata.json"
-        ).is_file(),
-        "advisory_service_available": True,
+
+    model_dir = BASE / "models/experimental/v4"
+
+    metadata_path = (
+        model_dir / "typosquatshield_v4_metadata.json"
+    )
+
+    required_models = [
+        "lr_original.joblib",
+        "xgb_advanced.joblib",
+        "v3_optimised.joblib",
+        "meta_classifier.joblib",
+    ]
+
+    artifact_status = {
+        filename: (model_dir / filename).is_file()
+        for filename in required_models
     }
 
+    metadata_available = metadata_path.is_file()
+
+    models_available = all(
+        artifact_status.values()
+    )
+
+    experiment = None
+    metadata_valid = False
+
+    if metadata_available:
+        try:
+            metadata = json.loads(
+                metadata_path.read_text(
+                    encoding="utf-8-sig"
+                )
+            )
+
+            experiment = metadata.get("experiment")
+
+            metadata_valid = (
+                metadata.get("model_version") == "V4"
+                and experiment == "B06_subset_lr"
+            )
+
+        except (OSError, ValueError, TypeError):
+            metadata_valid = False
+
+    return {
+        "api_status": (
+            "healthy"
+            if models_available and metadata_valid
+            else "degraded"
+        ),
+        "model_version": "V4",
+        "model_experiment": experiment,
+        "model_file_available": models_available,
+        "model_metadata_available": metadata_available,
+        "model_metadata_valid": metadata_valid,
+        "model_artifacts": artifact_status,
+        "advisory_service_available": True,
+    }
 
 # --------------------------------------------------
 # Request model
@@ -246,6 +304,10 @@ async def assess_package(request: AssessmentRequest):
             typo_result=typo_result,
         )
 
+        advisory = integrate_static_advisory(
+            advisory=advisory,
+        )
+
         result = {
             "package": name,
             "version": None,
@@ -276,34 +338,23 @@ async def assess_package(request: AssessmentRequest):
     # 4. Machine learning assessment
     # --------------------------------------------------
 
+
     try:
-        ml_result = assess_with_ml(
+        ml_result = await run_in_threadpool(
+            assess_with_ml,
             metadata,
             typo_result=typo_result,
+            references=references,
         )
 
-    except (ValueError, KeyError, TypeError):
-
-        logger.exception(
-            "ML feature preparation failed"
-        )
+    except Exception as exc:
+        logger.exception("V4 ML assessment failed")
 
         raise HTTPException(
             status_code=503,
             detail="ML assessment is temporarily unavailable.",
-        )
+        ) from exc
 
-    # --------------------------------------------------
-    # 5. Generate final risk advisory
-    # --------------------------------------------------
-
-    advisory = generate_advisory(
-        metadata_status="available",
-        typo_result=typo_result,
-        metadata=metadata,
-        ml_prediction=ml_result.get("ml_prediction"),
-        reputation=ml_result.get("reputation"),
-    )
 
     # --------------------------------------------------
     # 6. Optional static source inspection
@@ -344,6 +395,23 @@ async def assess_package(request: AssessmentRequest):
                 ],
             }
 
+        # --------------------------------------------------
+    # Generate final hybrid risk advisory
+    # --------------------------------------------------
+
+    advisory = generate_advisory(
+        metadata_status="available",
+        typo_result=typo_result,
+        metadata=metadata,
+        ml_prediction=ml_result.get("ml_prediction"),
+        reputation=ml_result.get("reputation"),
+    )
+
+    advisory = integrate_static_advisory(
+        advisory=advisory,
+        static_analysis=static_analysis,
+    )
+
     # --------------------------------------------------
     # 7. Build final assessment response
     # --------------------------------------------------
@@ -361,6 +429,7 @@ async def assess_package(request: AssessmentRequest):
         "static_analysis": static_analysis,
         "reasons": advisory["advisory_reasons"],
     }
+
 
     # --------------------------------------------------
     # 8. Save assessment and return response
