@@ -1,4 +1,5 @@
 """TyposquatShield dashboard: read-only risk advisory client."""
+import base64
 import math
 import os
 import re
@@ -25,10 +26,48 @@ NAME = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?')
 st.set_page_config(page_title='TyposquatShield | Package Assessment', page_icon=str(LOGO) if LOGO.is_file() else '🛡️', layout='wide')
 st.markdown('''<style>
 .block-container {max-width:1100px;padding-top:2.5rem;padding-bottom:3rem;}
-h1,h2,h3 {letter-spacing:-.025em;}
-[data-testid="stMetric"] {background:#191b23;border:1px solid #30323d;border-radius:12px;padding:16px;}
-[data-testid="stMetricValue"] {font-size:1.55rem;overflow-wrap:anywhere;}
-[data-testid="stForm"] {background:#191b23;border:1px solid #30323d;border-radius:14px;padding:20px;}
+h1,h2,h3 {letter-spacing:-.025em;overflow-wrap:anywhere;}
+[data-testid="stMetric"], [data-testid="stForm"] {
+    background:var(--secondary-background-color, transparent);
+    border:1px solid currentColor;
+    border-color:color-mix(in srgb, currentColor 18%, transparent);
+    border-radius:12px;padding:16px;min-width:0;box-sizing:border-box;
+}
+[data-testid="stForm"] {border-radius:14px;padding:20px;}
+[data-testid="stMetricValue"] {font-size:1.55rem;white-space:normal;overflow-wrap:anywhere;}
+[data-testid="stMetricValue"] > div, [data-testid="stMetricLabel"] p {
+    white-space:normal !important;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;
+}
+[data-testid="stText"], [data-testid="stText"] pre, [data-testid="stText"] div {
+    white-space:pre-wrap !important;overflow-wrap:anywhere;
+}
+[data-testid="stRadio"] [role="radiogroup"] {flex-wrap:wrap;row-gap:.5rem;}
+[data-testid="stDataFrame"] {max-width:100%;min-width:0;}
+ .tps-brand {display:flex;align-items:center;gap:1.5rem;min-width:0;margin:0 0 1rem;overflow:visible;}
+.tps-brand-logo {display:block;width:76px;height:76px;object-fit:contain;flex:0 0 76px;}
+.tps-brand-copy {min-width:0;flex:1;}
+.tps-brand h1 {margin:0;padding:0;font-size:2.5rem;line-height:1.2;color:inherit;}
+.tps-brand .tps-brand-subtitle {margin:0.85rem 0 0 !important;font-size:12px !important;line-height:1.45 !important;color:inherit !important;opacity:.68;overflow-wrap:anywhere;}
+@media (max-width:640px) {
+    .tps-brand {gap:.65rem;margin-bottom:.75rem;}
+    .tps-brand-logo {width:68px;height:68px;flex-basis:68px;}
+    .tps-brand h1 {font-size:clamp(1.15rem,5.6vw,1.9rem) !important;line-height:1.2;overflow-wrap:normal;}
+    .tps-brand .tps-brand-subtitle {font-size:10px !important;margin-top:.65rem !important;line-height:1.5 !important;}
+    .block-container {padding:4rem 1rem 2rem;max-width:100%;box-sizing:border-box;}
+    h1 {font-size:clamp(1.65rem,7vw,2.2rem) !important;}
+    h2 {font-size:1.5rem !important;}
+    h3 {font-size:1.2rem !important;}
+    [data-testid="stHorizontalBlock"] {flex-direction:column !important;gap:.75rem;}
+    [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+    [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+        width:100% !important;flex:1 1 auto !important;min-width:0 !important;
+    }
+    [data-testid="stMetric"], [data-testid="stForm"] {padding:12px;}
+    [data-testid="stMetricValue"] {font-size:1.35rem;}
+    [data-testid="stRadio"] [role="radiogroup"] {flex-direction:column;align-items:flex-start;}
+    [data-testid="stButton"] button, [data-testid="stFormSubmitButton"] button {min-height:44px;width:100%;}
+    [data-testid="stTextInput"] input {font-size:16px;}
+}
 </style>''', unsafe_allow_html=True)
 
 
@@ -284,13 +323,13 @@ def history_page():
         display(detail[1])
 
 
-a, b = st.columns([1, 9], vertical_alignment='center')
+# Keep the brand together independently of Streamlit's responsive columns.
 if LOGO.is_file():
-    a.image(str(LOGO), width=76)
+    logo_data = base64.b64encode(LOGO.read_bytes()).decode('ascii')
+    brand_logo = f'<img class="tps-brand-logo" src="data:image/png;base64,{logo_data}" alt="TyposquatShield logo">'
 else:
-    a.write('🛡️')
-b.title('TyposquatShield')
-b.caption('PYTHON PACKAGE SECURITY  /  PRE-INSTALLATION RISK ADVISORY')
+    brand_logo = '<span class="tps-brand-logo" aria-hidden="true">🛡️</span>'
+st.markdown(f'''<div class="tps-brand">{brand_logo}<div class="tps-brand-copy"><h1>TyposquatShield</h1><p class="tps-brand-subtitle">PYTHON PACKAGE SECURITY / PRE-INSTALLATION RISK ADVISORY</p></div></div>''', unsafe_allow_html=True)
 page = st.radio('Navigation', ['Package assessment', 'Assessment history', 'About'], horizontal=True, label_visibility='collapsed')
 st.divider()
 if page == 'Package assessment':
