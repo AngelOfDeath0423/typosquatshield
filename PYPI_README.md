@@ -48,7 +48,7 @@ These results are advisory only. They do not establish whether a package contain
 
 The CLI communicates with the TyposquatShield cloud assessment API. An internet connection is required.
 
-Web dashboard: https://typosquatshield.streamlit.app
+Web dashboard: https://typosquatshield.thestreamtech.com
 
 ## Requirements
 

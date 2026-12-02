@@ -19,7 +19,7 @@ from rich.text import Text
 
 DEFAULT_API_URL = os.getenv(
     "TPS_API_URL",
-    "https://typosquatshield.onrender.com",
+    "https://typosquatshield.thestreamtech.com",
 )
 
 console = Console()

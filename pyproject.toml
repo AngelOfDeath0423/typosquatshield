@@ -23,4 +23,4 @@ include = ["cli*"]
 [project.urls]
 Homepage = "https://github.com/AngelOfDeath0423/typosquatshield"
 Repository = "https://github.com/AngelOfDeath0423/typosquatshield"
-"Web Dashboard" = "https://typosquatshield.streamlit.app"
+"Web Dashboard" = "https://typosquatshield.thestreamtech.com"
